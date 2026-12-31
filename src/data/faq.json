@@ -7,7 +7,8 @@
     { "q": "Quelle différence avec ChatGPT ?", "a": "ChatGPT est un service en ligne : vos requêtes sont envoyées sur les serveurs de son éditeur. Avec une IA locale, l’assistant tourne chez vous. C’est une alternative confidentielle à ChatGPT, avec des modèles ouverts choisis et réglés pour vos usages." },
     { "q": "Quel est le délai d’installation ?", "a": "Il dépend de la disponibilité du matériel et du niveau de personnalisation. Après l’audit, vous recevez avec le devis un calendrier écrit, étape par étape." },
     { "q": "Que se passe-t-il si un fournisseur américain coupe son service ?", "a": "Votre assistant local continue de fonctionner : il ne dépend d’aucun abonnement à une IA en ligne pour répondre. Une coupure peut en revanche retarder l’arrivée de nouveaux modèles ou mises à jour, que nous remplaçons alors par d’autres solutions." },
-    { "q": "Comment se passe la maintenance ?", "a": "En option, {{brand}} assure le support, les mises à jour, la surveillance convenue avec vous et la formation de vos équipes. Le contrat précise les horaires et les délais d’intervention." }
+    { "q": "Comment se passe la maintenance ?", "a": "En option, {{brand}} assure le support, les mises à jour, la surveillance convenue avec vous et la formation de vos équipes. Le contrat précise les horaires et les délais d’intervention." },
+    { "q": "Où êtes-vous basé ? Intervenez-vous près de chez moi ?", "a": "Basé à Toulouse (Haute-Garonne), {{brand}} installe et maintient les serveurs d’IA locale partout en France. Le suivi technique peut se faire à distance, quelle que soit la région." }
   ],
   "complet": [
     { "q": "Une IA locale me rend-elle conforme au RGPD ?", "a": "Pas à elle seule. Elle réduit les transferts vers des tiers, mais la conformité dépend aussi de vos finalités, des droits d’accès, des durées de conservation et de vos procédures. Nous vous aidons à préparer ces points avec votre DPO ou votre conseil." },

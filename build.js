@@ -16,6 +16,8 @@ const siteUrl = config.siteUrl.replace(/\/$/, '');
 const phoneHref = `+33${config.phone.replace(/\D/g, '').replace(/^0/, '')}`;
 // 01 99 00 xx xx : plage réservée par l'Arcep aux numéros fictifs
 const isPlaceholderPhone = config.phone.startsWith('01 99 00');
+const loc = config.location || {};
+const locationLabel = [loc.city, loc.country].filter(Boolean).join(', ');
 
 const escapeHtml = (value) =>
   String(value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -87,6 +89,7 @@ function renderContent(page) {
     const [name, ...args] = expression.split(':');
     switch (name) {
       case 'brand': return escapeHtml(config.brand);
+      case 'location': return escapeHtml(locationLabel);
       case 'email': return escapeHtml(config.email);
       case 'phone': return escapeHtml(config.phone);
       case 'phoneHref': return phoneHref;
@@ -105,6 +108,16 @@ const pageUrl = (page) => (page.slug === 'index' ? `${siteUrl}/` : `${siteUrl}/$
 function jsonLd(page) {
   const orgId = `${siteUrl}/#organisation`;
   const contact = !isPlaceholderPhone ? { telephone: phoneHref } : {};
+  const address = loc.city
+    ? {
+        '@type': 'PostalAddress',
+        ...(config.legal.adresse && { streetAddress: config.legal.adresse }),
+        addressLocality: loc.city,
+        ...(loc.region && { addressRegion: loc.region }),
+        addressCountry: loc.countryCode || 'FR',
+      }
+    : undefined;
+  const country = { '@type': 'Country', name: loc.country || 'France' };
   const graph = [
     {
       '@type': 'Organization',
@@ -113,6 +126,8 @@ function jsonLd(page) {
       url: `${siteUrl}/`,
       logo: `${siteUrl}/assets/img/logo.png`,
       description: 'Vente, installation et personnalisation de serveurs d’IA locale en entreprise (IA-LOCAL).',
+      areaServed: country,
+      ...(address && { address }),
       ...contact,
     },
   ];
@@ -124,8 +139,8 @@ function jsonLd(page) {
       url: `${siteUrl}/`,
       image: `${siteUrl}/assets/img/og-image.png`,
       parentOrganization: { '@id': orgId },
-      areaServed: { '@type': 'Country', name: 'France' },
-      ...(config.legal.adresse && { address: config.legal.adresse }),
+      areaServed: country,
+      ...(address && { address }),
       ...contact,
     });
   }
@@ -213,6 +228,7 @@ ${content}
     <div>
       <p class="footer-title">${brand} – IA-LOCAL</p>
       <p>Serveurs d’IA locale installés chez vous, partout en France.</p>
+      ${loc.city ? `<p>Basé à ${escapeHtml(locationLabel)}.</p>` : ''}
       <p>${escapeHtml(config.hostingMention)}</p>
     </div>
     <div>

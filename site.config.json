@@ -4,6 +4,12 @@
   "email": "roadxrollcorporation@gmail.com",
   "phone": "06 67 33 54 88",
   "hostingMention": "Site hébergé en France",
+  "location": {
+    "city": "Toulouse",
+    "region": "Haute-Garonne",
+    "country": "France",
+    "countryCode": "FR"
+  },
   "legal": {
     "raisonSociale": "",
     "formeJuridique": "",
