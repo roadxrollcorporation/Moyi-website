@@ -1,0 +1,27 @@
+# Secrets et dossiers locaux
+.env
+.env.*
+!.env.example
+data/
+*.env
+
+# Dépendances et images de build (reconstruites dans l'image)
+node_modules
+
+# Build (reconstruit par « node build.js »)
+dist
+
+# Git et outils de développement
+.git
+.github
+.gitignore
+.vscode
+.idea
+
+# Documentation et tests (inutiles dans l'image de production)
+README.md
+test
+
+# Logs
+npm-debug.log*
+*.log

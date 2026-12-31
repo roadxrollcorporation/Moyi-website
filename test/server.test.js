@@ -1,5 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { createServer as createTcpServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -34,7 +35,7 @@ async function start(env = {}, dataDir = null) {
     readFile(join(dir, 'outbox.jsonl'), 'utf8')
       .then((raw) => raw.split('\n').filter(Boolean).map((line) => JSON.parse(line)))
       .catch(() => []);
-  return { url, post, saved, outbox };
+  return { url, dir, post, saved, outbox };
 }
 
 function fakeSmtp() {
@@ -180,4 +181,97 @@ test('chaque page a un seul H1 et un titre et une description SEO uniques', asyn
       seen.add(value);
     }
   }
+});
+
+test('répond « ok » à GET /health', async () => {
+  const app = await start();
+  const response = await fetch(`${app.url}/health`);
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), 'ok');
+});
+
+test('lit l’IP réelle du client dans les en-têtes proxy (TRUST_PROXY=1)', async () => {
+  const app = await start({ RATE_LIMIT: '2', TRUST_PROXY: '1' });
+  const post = async (headers) => {
+    const response = await fetch(app.url + '/api/contact', {
+      method: 'POST',
+      headers: { Accept: 'application/json', ...headers },
+      body: new URLSearchParams(contact),
+    });
+    return response.status;
+  };
+  // CF-Connecting-IP identifie l’IP et est prioritaire sur X-Forwarded-For.
+  assert.equal(await post({ 'CF-Connecting-IP': '203.0.113.1' }), 200);
+  assert.equal(await post({ 'CF-Connecting-IP': '203.0.113.1' }), 200);
+  assert.equal(await post({ 'CF-Connecting-IP': '203.0.113.2' }), 200); // autre IP : pas bloqué
+  assert.equal(await post({ 'CF-Connecting-IP': '203.0.113.1' }), 429); // IP 1 : plafond atteint
+  assert.equal(await post({ 'CF-Connecting-IP': '198.51.100.7', 'X-Forwarded-For': '200.1.1.1' }), 200);
+  assert.equal(await post({ 'X-Forwarded-For': '200.1.1.1' }), 200); // 200.1.1.1 n’a jamais compté (CF gagnait)
+  // X-Forwarded-For : seule la première adresse compte.
+  assert.equal(await post({ 'X-Forwarded-For': '198.51.100.7, 10.0.0.1' }), 200);
+  assert.equal(await post({ 'X-Forwarded-For': '198.51.100.7, 10.0.0.1' }), 429);
+  // X-Real-IP en dernier recours.
+  assert.equal(await post({ 'X-Real-IP': '192.0.2.9' }), 200);
+  assert.equal(await post({ 'X-Real-IP': '192.0.2.9' }), 200);
+  assert.equal(await post({ 'X-Real-IP': '192.0.2.9' }), 429);
+});
+
+test('ignore les en-têtes proxy sans TRUST_PROXY=1 (pas d’usurpation d’IP)', async () => {
+  const app = await start({ RATE_LIMIT: '2' });
+  const post = async (headers) => {
+    const response = await fetch(app.url + '/api/contact', {
+      method: 'POST',
+      headers: { Accept: 'application/json', ...headers },
+      body: new URLSearchParams(contact),
+    });
+    return response.status;
+  };
+  // Toutes les demandes comptent pour l’IP du socket, quelles que soient les en-têtes.
+  assert.equal(await post({ 'CF-Connecting-IP': '203.0.113.1', 'X-Real-IP': '203.0.113.1' }), 200);
+  assert.equal(await post({ 'CF-Connecting-IP': '203.0.113.2', 'X-Real-IP': '203.0.113.2' }), 200);
+  assert.equal(await post({ 'CF-Connecting-IP': '203.0.113.3', 'X-Real-IP': '203.0.113.3' }), 429);
+});
+
+test('refuse /api/checkout si Stripe n’est pas configuré', async () => {
+  const app = await start();
+  const response = await fetch(`${app.url}/api/checkout`, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ lineItems: [{ price: 'price_1234567890abcdef', quantity: 1 }] }),
+  });
+  assert.equal(response.status, 503);
+});
+
+test('journalise la commande sur un webhook Stripe valide, rejette une signature invalide', async () => {
+  const secret = 'whsec_test_signature';
+  const app = await start({ STRIPE_WEBHOOK_SECRET: secret });
+  const payload = JSON.stringify({
+    type: 'checkout.session.completed',
+    data: {
+      object: {
+        id: 'cs_test_1',
+        amount_total: 9900,
+        currency: 'eur',
+        customer_details: { email: 'client@example.com' },
+        line_items: [{ description: 'Audit IA', quantity: 1 }],
+      },
+    },
+  });
+  const sign = () => {
+    const t = Math.floor(Date.now() / 1000);
+    return `t=${t},v1=${createHmac('sha256', secret).update(`${t}.${payload}`).digest('hex')}`;
+  };
+  const send = async (header) => {
+    const response = await fetch(`${app.url}/api/stripe/webhook`, {
+      method: 'POST',
+      body: payload,
+      headers: header ? { 'Stripe-Signature': header } : {},
+    });
+    return response.status;
+  };
+  assert.equal(await send(sign()), 200);
+  const orders = await readFile(join(app.dir, 'orders.jsonl'), 'utf8');
+  assert.match(orders, /"id":"cs_test_1"/);
+  assert.match(orders, /client@example\.com/);
+  assert.equal(await send('t=123,v1=deadbeef'), 400); // signature invalide
 });
