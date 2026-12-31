@@ -7,7 +7,7 @@
 <section class="page-head">
   <div class="container narrow">
     <h1>Demander un devis pour votre serveur d’IA locale</h1>
-    <p class="lead">Quelques informations suffisent pour préparer une première recommandation. Vous préférez parler ? <a href="tel:{{phoneHref}}">{{phone}}</a> ou <a href="mailto:{{email}}?subject=Demande%20de%20devis%20IA-LOCAL">{{email}}</a>.</p>
+    <p class="lead">Quelques informations suffisent pour préparer une première recommandation. Vous préférez parler ? <a href="tel:{{phoneHref}}">{{phone}}</a>.</p>
   </div>
 </section>
 
@@ -54,9 +54,31 @@
           <option>Je ne sais pas</option>
         </select>
       </div>
+      <div class="field">
+        <label for="acces">Nombre total de personnes qui y auront accès *</label>
+        <select id="acces" name="acces" required>
+          <option value="">Choisir…</option>
+          <option>1 personne (travail indépendant)</option>
+          <option>2 à 5 personnes</option>
+          <option>6 à 20 personnes</option>
+          <option>21 à 50 personnes</option>
+          <option>Plus de 50 personnes</option>
+        </select>
+        <p class="hint">L’usage individuel ou en équipe oriente le choix de la machine.</p>
+      </div>
+      <div class="field">
+        <label for="volume">Volume d’usage attendu (optionnel)</label>
+        <select id="volume" name="volume">
+          <option value="">Je ne sais pas</option>
+          <option>Occasionnel (quelques usages par jour)</option>
+          <option>Quotidien (plusieurs heures par jour)</option>
+          <option>Intense (quasi continu)</option>
+        </select>
+      </div>
       <fieldset class="field">
         <legend>Usages envisagés * (un ou plusieurs)</legend>
         <label class="choice"><input type="checkbox" name="usage" value="Chat" data-required-group> Chat (assistant de discussion)</label>
+        <label class="choice"><input type="checkbox" name="usage" value="Rédaction"> Rédaction et e-mails</label>
         <label class="choice"><input type="checkbox" name="usage" value="Agents"> Agents (tâches automatisées)</label>
         <label class="choice"><input type="checkbox" name="usage" value="Documents"> Documents (recherche, résumés)</label>
         <label class="choice"><input type="checkbox" name="usage" value="Autre"> Autre</label>
@@ -70,6 +92,17 @@
           <option>Données de santé</option>
           <option>Aucune contrainte particulière</option>
         </select>
+      </div>
+      <div class="field">
+        <label for="materiel">Matériel déjà en place (optionnel)</label>
+        <select id="materiel" name="materiel">
+          <option value="">Je ne sais pas</option>
+          <option>Aucun : nous configurons tout</option>
+          <option>Un Mac</option>
+          <option>Un PC</option>
+          <option>Un serveur</option>
+        </select>
+        <p class="hint">Si vous avez déjà une machine, nous vérifions si elle suffit.</p>
       </div>
       <div class="field">
         <label for="configuration">Configuration envisagée (optionnel)</label>

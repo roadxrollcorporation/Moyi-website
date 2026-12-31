@@ -104,7 +104,7 @@ const pageUrl = (page) => (page.slug === 'index' ? `${siteUrl}/` : `${siteUrl}/$
 
 function jsonLd(page) {
   const orgId = `${siteUrl}/#organisation`;
-  const contact = { email: config.email, ...(!isPlaceholderPhone && { telephone: phoneHref }) };
+  const contact = !isPlaceholderPhone ? { telephone: phoneHref } : {};
   const graph = [
     {
       '@type': 'Organization',
@@ -217,8 +217,8 @@ ${content}
     </div>
     <div>
       <p class="footer-title">Coordonnées</p>
-      <p><a href="mailto:${escapeHtml(config.email)}">${escapeHtml(config.email)}</a><br>
-      <a href="tel:${phoneHref}">${escapeHtml(config.phone)}</a></p>
+      <p><a href="tel:${phoneHref}">${escapeHtml(config.phone)}</a><br>
+      <a href="/contact-ia-local">Formulaire de contact</a></p>
     </div>
     <nav aria-label="Informations">
       <p class="footer-title">En savoir plus</p>
