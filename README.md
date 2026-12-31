@@ -31,7 +31,22 @@ npm test
 
 `npm run build` liste les champs encore vides.
 
-## Mise en ligne (Debian/Ubuntu)
+## Mise en ligne Dokploy (recommandée)
+
+L'image Docker sert les pages de `dist/` **et** l'API (formulaire, `/health`, paiement) sur le port `3000` — Nginx et systemd ne sont plus nécessaires.
+
+1. **Source** : dépôt Git de ce projet, branche `main`.
+2. **Build** : `Dockerfile` à la racine — `node:22-alpine`, `npm ci --omit=dev`, `node build.js`, utilisateur non-root (`node`, UID 1000).
+3. **Port** : `3000` (déjà défini : `HOST=0.0.0.0`, `PORT=3000`, `SERVE_STATIC=1`).
+4. **Volume persistant** : monter un volume durable sur `/var/lib/moyi-ia-local` (demandes, file d'e-mails, commandes Stripe). Le rendre accessible à l'UID 1000 : `sudo chown 1000:1000 /chemin/du/volume`.
+5. **Variables d'environnement** (voir `.env.example`) : `TRUST_PROXY=1` (IP réelle derrière Traefik/Cloudflare : `CF-Connecting-IP` → `X-Forwarded-For` → `X-Real-IP`), `SITE_URL=https://votre-domaine.fr`, `SMTP_HOST`/`SMTP_PORT`/`SMTP_SECURE`/`SMTP_USER`/`SMTP_PASS`/`MAIL_FROM`/`MAIL_TO`, et éventuellement `STRIPE_SECRET_KEY` + `STRIPE_WEBHOOK_SECRET` pour le paiement en ligne.
+6. **Routing** : le Traefik de Dokploy pointe le domaine sur le port `3000`, TLS via Cloudflare Tunnel. Ne pas exposer le port directement sur l'interface publique de la VM.
+
+Santé du conteneur : `GET /health` répond `ok` (utilisé par le `HEALTHCHECK` Docker et les sondes Dokploy).
+
+`deploy/nginx.conf` et `deploy/moyi-ia-local.service` restent disponibles pour une mise en ligne **sans** conteneur.
+
+## Mise en ligne sans conteneur (Debian/Ubuntu)
 
 1. Faire pointer les enregistrements DNS A/AAAA de `moyi-ia-local.fr` et `www` vers le serveur.
 2. Installer Nginx, Certbot et Node.js 22+ (le service attend `/usr/bin/node`).
@@ -70,8 +85,8 @@ Pour un autre domaine : modifier `siteUrl` dans `site.config.json` et `server_na
 
 ## Copies des demandes
 
-Elles sont dans `/var/lib/moyi-ia-local/demandes.jsonl` (une ligne par demande, lisible par le seul service et root). La file d’attente des e-mails est dans `/var/lib/moyi-ia-local/outbox.jsonl` (mêmes précautions : elle contient l’expéditeur et le contenu). La politique de confidentialité prévoit leur suppression au plus tard 3 ans après le dernier contact : à faire périodiquement. Ces fichiers doivent être sauvegardés et protégés.
+Elles sont dans `/var/lib/moyi-ia-local/demandes.jsonl` (une ligne par demande, lisible par le seul service et root). La file d'attente des e-mails est dans `/var/lib/moyi-ia-local/outbox.jsonl` (mêmes précautions : elle contient l'expéditeur et le contenu). Les commandes Stripe sont dans `/var/lib/moyi-ia-local/orders.jsonl` (montant, devise, e-mail du client — jamais de données de carte). La politique de confidentialité prévoit leur suppression au plus tard 3 ans après le dernier contact : à faire périodiquement. Ces fichiers doivent être sauvegardés et protégés.
 
 ## Sécurité des formulaires
 
-Validation navigateur et serveur, champ piège, limite de 5 envois par 15 minutes et par adresse IP (plus la limite Nginx), taille limitée, contrôle de l’origine, aucune pièce jointe.
+Validation navigateur et serveur, champ piège, limite de 5 envois par 15 minutes et par adresse IP réelle (en-tête CF-Connecting-IP, puis la 1re adresse de X-Forwarded-For, puis X-Real-IP si TRUST_PROXY=1 derrière un proxy, sinon l'adresse du socket), taille limitée, contrôle de l’origine, aucune pièce jointe.

@@ -1,4 +1,5 @@
 // Service de formulaire minimal. En production, Nginx sert dist/ et relaie /api/ ici.
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
@@ -8,6 +9,18 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const config = JSON.parse(readFileSync(join(root, 'site.config.json'), 'utf8'));
 const MAX_BODY = 20_000;
+
+// En-têtes de sécurité appliqués à toutes les réponses (mêmes règles que deploy/nginx.conf).
+// 'unsafe-inline' dans script-src est nécessaire pour les blocs JSON-LD (données,
+// le site ne contient pas de JavaScript inline exécutable).
+const securityHeaders = {
+  'Content-Security-Policy':
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'X-Frame-Options': 'DENY',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+};
 
 const common = {
   nom: { label: 'Nom', required: true, max: 100 },
@@ -176,15 +189,33 @@ function readBody(req) {
   });
 }
 
+// Signature Stripe (en-tête « Stripe-Signature » : t=<horodatage>, v1=<HMAC-SHA256 « <t>.<corps> »>).
+function verifyStripeSignature(payload, header, secret) {
+  if (typeof header !== 'string' || !secret) return false;
+  const parts = {};
+  for (const part of header.split(',')) {
+    const index = part.indexOf('=');
+    if (index > 0) parts[part.slice(0, index).trim()] = part.slice(index + 1).trim();
+  }
+  const timestamp = parts.t;
+  const signature = parts.v1;
+  if (!timestamp || !signature) return false;
+  const age = Math.abs(Date.now() - Number(timestamp) * 1000); // rejette les rejeux après 5 minutes
+  if (!Number.isFinite(age) || age > 5 * 60 * 1000) return false;
+  const expected = Buffer.from(createHmac('sha256', secret).update(`${timestamp}.${payload}`).digest('hex'), 'hex');
+  const given = Buffer.from(signature, 'hex');
+  return given.length === expected.length && timingSafeEqual(given, expected);
+}
+
 function reply(req, res, status, message) {
   if (req.headers.accept?.includes('application/json')) {
-    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...securityHeaders });
     res.end(JSON.stringify({ ok: status < 300, message }));
     return;
   }
   // Réponse HTML pour les navigateurs sans JavaScript
   const safe = message.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
-  res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...securityHeaders });
   res.end(`<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="robots" content="noindex"><title>IA-LOCAL : votre demande</title><link rel="stylesheet" href="/assets/css/style.css"><main class="container narrow"><section><h1>Votre demande</h1><p>${safe}</p><p><a href="/">Retour à l’accueil</a></p></section></main></html>`);
 }
 
@@ -214,7 +245,10 @@ async function serveStatic(res, pathname, distDir) {
     file = join(distDir, '404.html');
     content = await readFile(file).catch(() => 'Page introuvable');
   }
-  res.writeHead(status, { 'Content-Type': mimeTypes[extname(file)] ?? 'application/octet-stream' });
+  res.writeHead(status, {
+    'Content-Type': mimeTypes[extname(file)] ?? 'application/octet-stream',
+    ...securityHeaders,
+  });
   res.end(content);
 }
 
@@ -225,14 +259,33 @@ export async function createApp(env = process.env) {
   const allow = createLimiter({ max: Number(env.RATE_LIMIT || 5), windowMs: 15 * 60 * 1000 });
   const fallback = `Vous pouvez aussi nous joindre au ${config.phone}.`;
   const drain = () => flushOutbox(dataDir, sendMail).catch((error) => console.error('File de sortie :', error.code || error.name || error.message));
+  let timer = null;
   if (sendMail) {
     await drain(); // vide la file existante dès le démarrage
-    const timer = setInterval(drain, Number(env.OUTBOX_INTERVAL_MS || 30_000));
+    timer = setInterval(drain, Number(env.OUTBOX_INTERVAL_MS || 30_000));
     timer.unref?.(); // ne pas garder le processus ouvert (tests, exécution unitaire)
   }
 
+  // IP réelle du client derrière un proxy (TRUST_PROXY=1) :
+  // d'abord CF-Connecting-IP (Cloudflare), puis la première adresse de X-Forwarded-For,
+  // puis X-Real-IP ; sinon l'adresse du socket.
+  const firstHeaderIp = (value) => {
+    const list = Array.isArray(value) ? value.join(', ') : value;
+    return typeof list === 'string' ? (list.split(',')[0].trim() || undefined) : undefined;
+  };
+  const clientIp = (req) => {
+    if (env.TRUST_PROXY === '1') {
+      const trusted =
+        firstHeaderIp(req.headers['cf-connecting-ip']) ??
+        firstHeaderIp(req.headers['x-forwarded-for']) ??
+        firstHeaderIp(req.headers['x-real-ip']);
+      if (trusted) return trusted;
+    }
+    return req.socket.remoteAddress;
+  };
+
   async function handleForm(req, res, form) {
-    const ip = (env.TRUST_PROXY === '1' && req.headers['x-real-ip']) || req.socket.remoteAddress;
+    const ip = clientIp(req);
     const origin = req.headers.origin;
     if (origin && URL.parse(origin)?.host !== req.headers.host) {
       return reply(req, res, 403, 'Origine de la demande non autorisée.');
@@ -287,21 +340,144 @@ export async function createApp(env = process.env) {
     return reply(req, res, 200, success);
   }
 
-  return createServer(async (req, res) => {
+  // Stripe Checkout : aucune donnée de carte ne passe par le site — le paiement se fait
+  // sur la page Stripe. Ici on ne crée que la session (identifiants de prix + quantités).
+  async function handleCheckout(req, res) {
+    if (!env.STRIPE_SECRET_KEY) return reply(req, res, 503, 'Paiement en ligne non configuré.');
+    if (!req.headers['content-type']?.startsWith('application/json')) {
+      return reply(req, res, 415, 'Format de demande non pris en charge.');
+    }
+    if (!allow(clientIp(req))) return reply(req, res, 429, 'Trop de demandes. Réessayez dans quelques minutes.');
+    let payload;
+    try {
+      payload = JSON.parse(await readBody(req));
+    } catch {
+      return reply(req, res, 400, 'Corps de la demande invalide.');
+    }
+    const lineItems = [];
+    for (const item of Array.isArray(payload?.lineItems) ? payload.lineItems : []) {
+      const price = typeof item?.price === 'string' ? item.price.trim() : '';
+      const quantity = Number(item?.quantity ?? 1);
+      if (!/^price_[A-Za-z0-9]{8,}$/.test(price) || !Number.isInteger(quantity) || quantity < 1 || quantity > 100) {
+        return reply(req, res, 422, 'Produit invalide.');
+      }
+      lineItems.push({ price, quantity });
+    }
+    if (!lineItems.length) return reply(req, res, 422, 'Aucun produit à payer.');
+    const siteUrl = (env.SITE_URL || config.siteUrl).replace(/\/+$/, '');
+    const absoluteUrl = (value) => {
+      try {
+        const parsed = new URL(value);
+        return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : undefined;
+      } catch {
+        return undefined;
+      }
+    };
+    const body = new URLSearchParams({
+      mode: 'payment',
+      success_url: absoluteUrl(payload?.successUrl) ?? `${siteUrl}/contact-ia-local`,
+      cancel_url: absoluteUrl(payload?.cancelUrl) ?? siteUrl,
+    });
+    lineItems.forEach((item, index) => {
+      body.append(`line_items[${index}][price]`, item.price);
+      body.append(`line_items[${index}][quantity]`, String(item.quantity));
+    });
+    let response;
+    try {
+      response = await fetch('https://api.stripe.com/v1/checkout/sessions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${Buffer.from(env.STRIPE_SECRET_KEY).toString('base64')}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body,
+      });
+    } catch (error) {
+      console.error('Stripe injoignable :', error.code || error.name);
+      return reply(req, res, 502, 'Paiement momentanément indisponible. Réessayez plus tard.');
+    }
+    const session = await response.json().catch(() => ({}));
+    if (!response.ok || !session.url) {
+      console.error('Stripe a refusé la session :', session?.error?.code || response.status);
+      return reply(req, res, 502, 'Paiement momentanément indisponible. Réessayez plus tard.');
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...securityHeaders });
+    res.end(JSON.stringify({ url: session.url }));
+  }
+
+  // Webhook Stripe : la signature est vérifiée avant tout traitement.
+  // « checkout.session.completed » → la commande est journalisée dans orders.jsonl
+  // (montant, devise, e-mail, descriptions — jamais de données de carte).
+  async function handleStripeWebhook(req, res) {
+    if (!env.STRIPE_WEBHOOK_SECRET) return reply(req, res, 503, 'Webhook non configuré.');
+    let raw;
+    try {
+      raw = await readBody(req);
+    } catch {
+      return reply(req, res, 413, 'Demande trop longue.');
+    }
+    if (!verifyStripeSignature(raw, req.headers['stripe-signature'], env.STRIPE_WEBHOOK_SECRET)) {
+      return reply(req, res, 400, 'Signature de la demande invalide.');
+    }
+    let event;
+    try {
+      event = JSON.parse(raw);
+    } catch {
+      return reply(req, res, 400, 'Événement invalide.');
+    }
+    if (event?.type === 'checkout.session.completed') {
+      const session = event.data?.object ?? {};
+      await withOutbox(dataDir, async (dir) => {
+        await mkdir(dir, { recursive: true, mode: 0o700 });
+        await appendFile(
+          join(dir, 'orders.jsonl'),
+          `${JSON.stringify({
+            receivedAt: new Date().toISOString(),
+            session: {
+              id: session.id ?? null,
+              amountTotal: session.amount_total ?? null,
+              currency: session.currency ?? null,
+              email: session.customer_details?.email ?? null,
+              lineItems: (Array.isArray(session.line_items) ? session.line_items : []).map((item) => ({
+                description: item?.description ?? null,
+                quantity: item?.quantity ?? null,
+              })),
+            },
+          })}\n`,
+          { mode: 0o600 },
+        );
+      }).catch((error) => console.error('Journalisation de la commande :', error.code || error.name));
+    }
+    return reply(req, res, 200, 'ok');
+  }
+
+  const server = createServer(async (req, res) => {
     try {
       const { pathname } = new URL(req.url, 'http://localhost');
+      if (pathname === '/health' && (req.method === 'GET' || req.method === 'HEAD')) {
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', ...securityHeaders });
+        return res.end('ok');
+      }
       const form = pathname.match(/^\/api\/(contact|devis)$/)?.[1];
       if (form && req.method === 'POST') return await handleForm(req, res, form);
+      if (pathname === '/api/checkout' && req.method === 'POST') return await handleCheckout(req, res);
+      if (pathname === '/api/stripe/webhook' && req.method === 'POST') return await handleStripeWebhook(req, res);
       if (env.SERVE_STATIC === '1' && ['GET', 'HEAD'].includes(req.method)) {
         return await serveStatic(res, pathname, distDir);
       }
-      res.writeHead(404).end();
+      res.writeHead(404, securityHeaders).end();
     } catch (error) {
       console.error('Erreur serveur :', error.name);
-      if (!res.headersSent) res.writeHead(500);
+      if (!res.headersSent) res.writeHead(500, securityHeaders);
       res.end();
     }
   });
+  // Arrêt gracieux : coupe le timer de réessai puis vide la file d'e-mails en attente.
+  server.shutdown = async () => {
+    if (timer) clearInterval(timer);
+    await drain();
+  };
+  return server;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -329,5 +505,29 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }
   const port = Number(process.env.PORT || 8080);
   const host = process.env.HOST || '127.0.0.1';
-  (await createApp()).listen(port, host, () => console.log(`IA-LOCAL : http://localhost:${port}`));
+  const server = await createApp();
+  await new Promise((done) => server.listen(port, host, done));
+  console.log(`IA-LOCAL : http://${host}:${port}`);
+
+  // Arrêt gracieux (SIGTERM de Docker/Kubernetes) : plus d'écoutes, les requêtes en cours
+  // se terminent, puis la file d'e-mails est vidée avant de sortir.
+  let closing = false;
+  const stop = (signal) => {
+    if (closing) return;
+    closing = true;
+    console.log(`${signal} reçu : arrêt en cours…`);
+    setTimeout(() => process.exit(1), 10_000).unref(); // sécurité si des connexions restent ouvertes
+    server.close(() => {
+      server
+        .shutdown()
+        .then(() => process.exit(0))
+        .catch((error) => {
+          console.error('Arrêt :', error.code || error.name);
+          process.exit(1);
+        });
+    });
+    server.closeIdleConnections?.(); // ne pas attendre les connexions keep-alive inactives
+  };
+  process.on('SIGTERM', stop);
+  process.on('SIGINT', stop);
 }
