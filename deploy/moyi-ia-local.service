@@ -1,0 +1,22 @@
+# /etc/systemd/system/moyi-ia-local.service
+[Unit]
+Description=Formulaires du site IA-LOCAL
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=moyi
+Group=moyi
+WorkingDirectory=/var/www/moyi-ia-local
+EnvironmentFile=/etc/moyi-ia-local.env
+ExecStart=/usr/bin/node server/server.js
+Restart=on-failure
+StateDirectory=moyi-ia-local
+StateDirectoryMode=0700
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

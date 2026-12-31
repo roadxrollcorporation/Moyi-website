@@ -1,0 +1,21 @@
+{
+  "brand": "Moyi",
+  "siteUrl": "https://moyi-ia-local.fr",
+  "email": "contact@moyi-ia-local.fr",
+  "phone": "01 99 00 00 00",
+  "hostingMention": "Site hébergé en France",
+  "legal": {
+    "raisonSociale": "",
+    "formeJuridique": "",
+    "capital": "",
+    "siret": "",
+    "tva": "",
+    "adresse": "",
+    "directeurPublication": "",
+    "hebergeurNom": "",
+    "hebergeurAdresse": "",
+    "hebergeurTelephone": "",
+    "mediateur": "",
+    "tribunal": ""
+  }
+}
