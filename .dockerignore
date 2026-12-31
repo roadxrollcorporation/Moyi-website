@@ -1,8 +1,12 @@
 # Secrets et dossiers locaux
+# NB : ancré à la racine — « data/ » sans slash exclurait aussi src/data/ (contenu statique du site)
 .env
 .env.*
 !.env.example
-data/
+/data
+/data/
+!src/data/
+!src/data/*
 *.env
 
 # Dépendances et images de build (reconstruites dans l'image)
