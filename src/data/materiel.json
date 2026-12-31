@@ -1,0 +1,34 @@
+[
+  {
+    "id": "mac",
+    "profil": "Indépendant ou petit cabinet",
+    "machine": "Mac Mini ou Mac Studio",
+    "usage": "Assistant de rédaction, résumés, questions sur vos documents.",
+    "utilisateurs": "1 à 3 (indicatif)",
+    "points": ["Compact et discret", "Faible consommation", "Se pose sur un bureau"]
+  },
+  {
+    "id": "station-128",
+    "profil": "PME jusqu’à environ 10 utilisateurs",
+    "machine": "Mini-station 128 Go de mémoire unifiée",
+    "usage": "Assistant d’équipe et recherche dans une base documentaire partagée.",
+    "utilisateurs": "3 à 8 (indicatif)",
+    "points": ["Accueille des modèles plus grands", "Encombrement réduit", "Partagée sur le réseau interne"]
+  },
+  {
+    "id": "tour-gpu",
+    "profil": "Usage intensif",
+    "machine": "Tour Linux avec GPU NVIDIA 24–32 Go",
+    "usage": "Agents, traitement de documents en série, réponses rapides.",
+    "utilisateurs": "5 à 15 (indicatif)",
+    "points": ["Calcul rapide", "Évolutive et réparable", "Large écosystème logiciel"]
+  },
+  {
+    "id": "rtx-pro-6000",
+    "profil": "Gros volumes",
+    "machine": "Station NVIDIA RTX PRO 6000 (96 Go)",
+    "usage": "Plusieurs services, grands modèles, forte charge.",
+    "utilisateurs": "15 à 40 (indicatif)",
+    "points": ["96 Go de mémoire vidéo", "Conçue pour un usage continu", "Plusieurs machines possibles au-delà"]
+  }
+]
