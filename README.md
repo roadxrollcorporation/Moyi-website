@@ -13,7 +13,7 @@ npm install
 npm run preview
 ```
 
-Ouvrir <http://moyi-ia-local.localhost:8080> (ou <http://localhost:8080>). Sans SMTP configuré, les demandes sont seulement enregistrées dans `data/demandes.jsonl`.
+Ouvrir <http://moyi-ia-local.localhost:8080> (ou <http://localhost:8080>). Les demandes sont enregistrées dans `data/demandes.jsonl` ; sans SMTP configuré, les e-mails sont mis en attente dans `data/outbox.jsonl` et partent automatiquement dès que le SMTP est joignable. Vérification : `npm run outbox`.
 
 ```bash
 npm test
@@ -22,8 +22,8 @@ npm test
 ## À compléter avant la mise en ligne (bloquant)
 
 - [ ] Acheter le domaine `moyi-ia-local.fr` (disponibilité non vérifiée auprès d’un bureau d’enregistrement). `ia-local.fr` est déjà enregistré.
-- [ ] Créer la boîte `contact@moyi-ia-local.fr` (ou changer `email` dans `site.config.json`).
-- [ ] Remplacer le numéro fictif `01 99 00 00 00`.
+- [x] Créer la boîte `contact@moyi-ia-local.fr` (ou changer `email` dans `site.config.json`).
+- [x] Remplacer le numéro fictif `01 99 00 00 00`.
 - [ ] Remplir `legal` dans `site.config.json` (mentions légales, confidentialité, CGV).
 - [ ] Faire valider les CGV et la politique de confidentialité par un juriste.
 - [ ] Vérifier que la mention « Site hébergé en France » correspond à votre hébergeur.
@@ -63,14 +63,14 @@ npm test
    sudo certbot --nginx -d moyi-ia-local.fr -d www.moyi-ia-local.fr --redirect
    sudo certbot renew --dry-run
    ```
-7. **Tester le SMTP** : envoyer le formulaire de contact et vérifier la réception. En cas d’échec, le visiteur voit un message d’erreur avec vos coordonnées et `journalctl -u moyi-ia-local` indique le code d’erreur (le contenu des messages n’est pas journalisé).
+7. **Tester le SMTP** : envoyer le formulaire de contact et vérifier la réception (objet `[IA-LOCAL] Contact – <nom>`). En cas d’échec, l’e-mail passe en attente dans `outbox.jsonl` et part automatiquement dès que le SMTP redevient joignable : `npm run outbox` pour l’état de la file, `journalctl -u moyi-ia-local` pour le code d’erreur (le contenu des messages n’est pas journalisé).
 8. Déclarer `https://moyi-ia-local.fr/sitemap.xml` dans Google Search Console.
 
 Pour un autre domaine : modifier `siteUrl` dans `site.config.json` et `server_name` dans la configuration Nginx, puis reconstruire.
 
 ## Copies des demandes
 
-Elles sont dans `/var/lib/moyi-ia-local/demandes.jsonl` (une ligne par demande, lisible par le seul service et root). La politique de confidentialité prévoit leur suppression au plus tard 3 ans après le dernier contact : à faire périodiquement. Ce fichier doit être sauvegardé et protégé.
+Elles sont dans `/var/lib/moyi-ia-local/demandes.jsonl` (une ligne par demande, lisible par le seul service et root). La file d’attente des e-mails est dans `/var/lib/moyi-ia-local/outbox.jsonl` (mêmes précautions : elle contient l’expéditeur et le contenu). La politique de confidentialité prévoit leur suppression au plus tard 3 ans après le dernier contact : à faire périodiquement. Ces fichiers doivent être sauvegardés et protégés.
 
 ## Sécurité des formulaires
 

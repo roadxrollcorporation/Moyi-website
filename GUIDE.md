@@ -15,7 +15,7 @@ Après chaque modification : `npm run build`, puis `npm test`. En local, relance
 
 Chaque page commence par un commentaire contenant son `title` et sa `description` (uniques, avec « IA-LOCAL » ou « IA locale »). Gardez un seul `<h1>` par page. Le nom du fichier est l’adresse de la page.
 
-Écrivez `{{brand}}`, `{{email}}` et `{{phone}}` plutôt que les valeurs elles-mêmes.
+Écrivez `{{brand}}` et `{{phone}}` plutôt que les valeurs elles-mêmes. L’e-mail (`email` dans `site.config.json`) sert de destinataire des formulaires mais ne doit pas être affiché sur le site.
 
 ## Ajouter une configuration matérielle
 
@@ -41,3 +41,20 @@ Modifier `scripts/generate-images.js`, puis `npm install --no-save sharp && npm 
 ## Ajouter un fait « risque du cloud »
 
 Toujours avec une source officielle et une date, sur `src/pages/pourquoi-ia-local.html`.
+
+## E-mails des formulaires : vérification et file d’attente
+
+Chaque demande est d’abord enregistrée dans `data/demandes.jsonl`, puis l’e-mail est envoyé via SMTP.
+Si l’envoi échoue (SMTP injoignable ou non configuré), l’e-mail est mis en attente dans `data/outbox.jsonl`
+et réessayé automatiquement au démarrage du service puis toutes les 30 s (`OUTBOX_INTERVAL_MS`) jusqu’à succès.
+Le visiteur reçoit le message « Merci » dans tous les cas : rien n’est perdu.
+
+Vérifier l’état de la file (sortie 1 s’il reste des e-mails en attente, pratique pour une surveillance cron) :
+
+```bash
+npm run outbox
+```
+
+Le service journalise chaque tentative : `E-mail envoyé : …` ou `Envoi toujours en attente : … — <code d’erreur>`
+(`journalctl -u moyi-ia-local` en production). Côté réception, contrôler la boîte `roadxrollcorporation@gmail.com`
+(entrée ou spam) avec l’objet `[IA-LOCAL] …` et le champ « De » du répondant.

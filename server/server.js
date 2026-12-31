@@ -1,6 +1,6 @@
 // Service de formulaire minimal. En production, Nginx sert dist/ et relaie /api/ ici.
 import { createServer } from 'node:http';
-import { appendFile, mkdir, readFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,8 +34,11 @@ const forms = {
       telephone: { ...phone, required: true },
       secteur: { label: 'Secteur', required: true, max: 50 },
       utilisateurs: { label: 'Utilisateurs simultanés', required: true, max: 50 },
+      acces: { label: 'Personnes ayant accès', required: true, max: 50 },
       usage: { label: 'Usage', required: true, max: 100, list: true },
       confidentialite: { label: 'Contrainte de confidentialité', required: true, max: 100 },
+      materiel: { label: 'Matériel en place', max: 50 },
+      volume: { label: 'Volume d’usage', max: 50 },
       configuration: { label: 'Configuration', max: 50 },
       budget: { label: 'Budget', max: 50 },
       delai: { label: 'Délai', max: 50 },
@@ -75,6 +78,70 @@ function createLimiter({ max, windowMs }) {
     hits.set(key, [...recent, now]);
     return true;
   };
+}
+
+// File de sortie e-mails : si l'envoi échoue, l'e-mail est mis en attente
+// puis réessayé (au démarrage, puis toutes les OUTBOX_INTERVAL_MS, défaut 30 s)
+// jusqu'à succès. Chaque état (en attente / envoyé, essais, dernier échec) est
+// consigné dans data/outbox.jsonl — voir la commande `node server/server.js status`.
+let outboxChain = Promise.resolve();
+function withOutbox(dataDir, task) {
+  const run = outboxChain.then(() => task(dataDir));
+  outboxChain = run.catch(() => {});
+  return run;
+}
+
+async function readOutbox(dataDir) {
+  const raw = await readFile(join(dataDir, 'outbox.jsonl'), 'utf8').catch(() => '');
+  return raw.split('\n').filter(Boolean).map((line) => JSON.parse(line));
+}
+
+function writeOutbox(dataDir, entries) {
+  return writeFile(join(dataDir, 'outbox.jsonl'), `${entries.map((entry) => JSON.stringify(entry)).join('\n')}\n`, { mode: 0o600 });
+}
+
+let outboxSeq = 0;
+function enqueueMail(dataDir, form, mail, note) {
+  return withOutbox(dataDir, async (dir) => {
+    const entries = await readOutbox(dir);
+    entries.push({
+      id: `${form}-${Date.now()}-${++outboxSeq}`,
+      form,
+      status: 'pending',
+      attempts: 0,
+      enqueuedAt: new Date().toISOString(),
+      lastAttempt: null,
+      lastError: note ?? null,
+      mail,
+    });
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    await writeOutbox(dir, entries);
+  });
+}
+
+async function flushOutbox(dataDir, sendMail) {
+  if (!sendMail) return 0;
+  return withOutbox(dataDir, async (dir) => {
+    const entries = await readOutbox(dir);
+    const pending = entries.filter((entry) => entry.status === 'pending');
+    if (!pending.length) return 0;
+    for (const entry of pending) {
+      entry.attempts += 1;
+      entry.lastAttempt = new Date().toISOString();
+      try {
+        await sendMail(entry.mail);
+        entry.status = 'sent';
+        entry.sentAt = entry.lastAttempt;
+        entry.lastError = null;
+        console.log(`E-mail envoyé : ${entry.mail.subject} (après ${entry.attempts} essai${entry.attempts > 1 ? 's' : ''}).`);
+      } catch (error) {
+        entry.lastError = error.code || error.name || 'erreur inconnue';
+        console.error(`Envoi toujours en attente : ${entry.mail.subject} — ${entry.lastError}`);
+      }
+    }
+    await writeOutbox(dir, entries);
+    return pending.filter((entry) => entry.status === 'sent').length;
+  });
 }
 
 async function createMailer(env) {
@@ -154,10 +221,15 @@ async function serveStatic(res, pathname, distDir) {
 export async function createApp(env = process.env) {
   const dataDir = resolve(root, env.DATA_DIR || 'data');
   const distDir = resolve(root, 'dist');
-  const production = env.NODE_ENV === 'production';
   const sendMail = await createMailer(env);
   const allow = createLimiter({ max: Number(env.RATE_LIMIT || 5), windowMs: 15 * 60 * 1000 });
-  const fallback = `Vous pouvez nous écrire à ${config.email} ou appeler le ${config.phone}.`;
+  const fallback = `Vous pouvez aussi nous joindre au ${config.phone}.`;
+  const drain = () => flushOutbox(dataDir, sendMail).catch((error) => console.error('File de sortie :', error.code || error.name || error.message));
+  if (sendMail) {
+    await drain(); // vide la file existante dès le démarrage
+    const timer = setInterval(drain, Number(env.OUTBOX_INTERVAL_MS || 30_000));
+    timer.unref?.(); // ne pas garder le processus ouvert (tests, exécution unitaire)
+  }
 
   async function handleForm(req, res, form) {
     const ip = (env.TRUST_PROXY === '1' && req.headers['x-real-ip']) || req.socket.remoteAddress;
@@ -192,27 +264,25 @@ export async function createApp(env = process.env) {
       return reply(req, res, 500, `Votre demande n’a pas pu être enregistrée. ${fallback}`);
     }
 
-    const notSent = `Votre demande est enregistrée mais l’e-mail n’a pas pu partir. ${fallback}`;
-    if (!sendMail) {
-      if (production) {
-        console.error('SMTP_HOST manquant : e-mail non envoyé.');
-        return reply(req, res, 502, notSent);
-      }
-      return reply(req, res, 200, 'Mode test local : votre demande est enregistrée dans data/demandes.jsonl. Aucun e-mail n’est envoyé (SMTP non configuré).');
-    }
-
     const { subject, fields } = forms[form];
-    try {
-      await sendMail({
-        from: env.MAIL_FROM || env.SMTP_USER,
-        to: env.MAIL_TO || config.email,
-        replyTo: { name: data.nom, address: data.email },
-        subject: `[IA-LOCAL] ${subject} – ${data.nom}`,
-        text: [`Reçu le ${receivedAt}`, ...Object.entries(fields).map(([name, f]) => `${f.label} : ${data[name] || '—'}`)].join('\n'),
-      });
-    } catch (error) {
-      console.error('Envoi SMTP impossible :', error.code || error.name);
-      return reply(req, res, 502, notSent);
+    const mail = {
+      from: env.MAIL_FROM || env.SMTP_USER,
+      to: env.MAIL_TO || config.email,
+      replyTo: { name: data.nom, address: data.email },
+      subject: `[IA-LOCAL] ${subject} – ${data.nom}`,
+      text: [`Reçu le ${receivedAt}`, ...Object.entries(fields).map(([name, f]) => `${f.label} : ${data[name] || '—'}`)].join('\n'),
+    };
+
+    if (sendMail) {
+      try {
+        await sendMail(mail);
+      } catch (error) {
+        console.error('Envoi SMTP impossible :', error.code || error.name, '— e-mail mis en attente.');
+        await enqueueMail(dataDir, form, mail, `SMTP injoignable : ${error.code || error.name || 'erreur inconnue'}`).catch(() => console.error('Mise en attente impossible.'));
+      }
+    } else {
+      console.log('SMTP non configuré : e-mail mis en attente.');
+      await enqueueMail(dataDir, form, mail, 'SMTP non configuré').catch(() => console.error('Mise en attente impossible.'));
     }
     return reply(req, res, 200, success);
   }
@@ -235,6 +305,28 @@ export async function createApp(env = process.env) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  if (process.argv[2] === 'status') {
+    const dataDir = resolve(root, process.env.DATA_DIR || 'data');
+    const entries = await readOutbox(dataDir);
+    const pending = entries.filter((entry) => entry.status === 'pending');
+    const sent = entries.filter((entry) => entry.status === 'sent');
+    console.log(`File de sortie e-mails — ${join(dataDir, 'outbox.jsonl')}`);
+    console.log(`En attente : ${pending.length} · Envoyés : ${sent.length}`);
+    if (!entries.length) {
+      console.log('File vide.');
+    } else {
+      for (const entry of [...pending, ...sent]) {
+        console.log(`\n[${entry.status === 'pending' ? 'EN ATTENTE' : 'envoyé'}] ${entry.mail.subject}`);
+        console.log(`    reçu le ${entry.enqueuedAt} · ${entry.attempts} essai${entry.attempts > 1 ? 's' : ''} de réenvoi`);
+        if (entry.status === 'sent') {
+          console.log(`    envoyé le ${entry.sentAt}`);
+        } else {
+          console.log(`    dernier problème : ${entry.lastError ?? 'en attente du premier essai'}${entry.lastAttempt ? ` (${entry.lastAttempt})` : ''}`);
+        }
+      }
+    }
+    process.exit(pending.length ? 1 : 0); // code de sortie non nul s’il reste des e-mails en attente (surveillance cron)
+  }
   const port = Number(process.env.PORT || 8080);
   const host = process.env.HOST || '127.0.0.1';
   (await createApp()).listen(port, host, () => console.log(`IA-LOCAL : http://localhost:${port}`));

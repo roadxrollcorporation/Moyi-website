@@ -12,6 +12,7 @@
     "start": "node --env-file-if-exists=.env server/server.js",
     "preview": "node build.js && SERVE_STATIC=1 node --env-file-if-exists=.env server/server.js",
     "images": "node scripts/generate-images.js",
+    "outbox": "node server/server.js status",
     "test": "node build.js && node --test"
   },
   "dependencies": {
